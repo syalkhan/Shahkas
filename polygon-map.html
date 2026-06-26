@@ -1,0 +1,909 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Polygon Area & Distance Calculator</title>
+    <script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyAMf-zYqNTAvrYFAWy51LASD24-ASiGlyk&libraries=geometry,drawing"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            height: 100vh;
+        }
+        #sidebar {
+            width: 230px;
+            background: #f5f5f5;
+            padding: 20px;
+            overflow-y: auto;
+            border-right: 2px solid #ddd;
+        }
+        #map {
+            flex: 1;
+            height: 100vh;
+        }
+        h1 {
+            font-size: 20px;
+            margin-bottom: 15px;
+            color: #333;
+        }
+        h2 {
+            font-size: 16px;
+            margin-top: 20px;
+            margin-bottom: 10px;
+            color: #555;
+            border-bottom: 2px solid #4CAF50;
+            padding-bottom: 5px;
+        }
+        textarea {
+            width: 100%;
+            height: 120px;
+            padding: 10px;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+            font-family: monospace;
+            font-size: 12px;
+            resize: vertical;
+        }
+        .btn {
+            width: 100%;
+            padding: 12px;
+            margin-top: 10px;
+            background: #4CAF50;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: bold;
+            transition: background 0.3s;
+        }
+        .btn:hover {
+            background: #45a049;
+        }
+        .btn-secondary {
+            background: #2196F3;
+        }
+        .btn-secondary:hover {
+            background: #1976D2;
+        }
+        .info-box {
+            background: white;
+            padding: 15px;
+            border-radius: 4px;
+            margin-top: 15px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        .info-row {
+            display: flex;
+            justify-content: space-between;
+            padding: 8px 0;
+            border-bottom: 1px solid #eee;
+        }
+        .info-row:last-child {
+            border-bottom: none;
+        }
+        .info-label {
+            font-weight: bold;
+            color: #666;
+        }
+        .info-value {
+            color: #333;
+        }
+        .coordinates-list {
+            margin-top: 10px;
+        }
+        .coordinate-item {
+            background: white;
+            padding: 10px;
+            margin-bottom: 8px;
+            border-radius: 4px;
+            border-left: 4px solid #4CAF50;
+            font-size: 12px;
+        }
+        .coordinate-item strong {
+            color: #4CAF50;
+        }
+        .distance-item {
+            background: #e3f2fd;
+            padding: 8px;
+            margin-bottom: 5px;
+            border-radius: 4px;
+            font-size: 11px;
+            border-left: 4px solid #2196F3;
+        }
+        .help-text {
+            font-size: 11px;
+            color: #666;
+            margin-top: 5px;
+            font-style: italic;
+        }
+        .error {
+            color: #f44336;
+            font-size: 12px;
+            margin-top: 5px;
+        }
+    </style>
+</head>
+<body>
+    <div id="sidebar">
+        <h1>Polygon Map Tool</h1>
+        
+        <h2>Enter Coordinates</h2>
+        <textarea id="coordinates">33.985722, 71.377389
+33.9864738, 71.3770346
+33.9882111, 71.3806667
+33.9872619, 71.3807769</textarea>
+        <p class="help-text">Enter coordinates in packed DMS format (DD.MMSS). Example: 33.591397 = 33° 59' 13.97"</p>
+        <div id="errorMsg" class="error"></div>
+        
+        <button class="btn" onclick="drawPolygon()">Draw Polygon</button>
+        <button class="btn btn-secondary" onclick="clearMap()">Clear Map</button>
+        
+        <div id="results" style="display: none;">
+            <h2>Polygon Information</h2>
+            <div class="info-box">
+                <div class="info-row">
+                    <span class="info-label">Total Area:</span>
+                    <span class="info-value" id="totalArea">-</span>
+                </div>
+                <div class="info-row">
+                    <span class="info-label">Perimeter:</span>
+                    <span class="info-value" id="perimeter">-</span>
+                </div>
+                <div class="info-row">
+                    <span class="info-label">Points:</span>
+                    <span class="info-value" id="pointCount">-</span>
+                </div>
+            </div>
+            
+            <h2>Side Distances</h2>
+            <div id="distancesList" class="coordinates-list"></div>
+            
+            <h2>Coordinates (DMS Format)</h2>
+            <div id="coordinatesList" class="coordinates-list"></div>
+            
+            <button class="btn" onclick="downloadPDF()">Download PDF Report</button>
+        </div>
+    </div>
+    
+    <div id="map"></div>
+
+    <script>
+        let map;
+        let polygon = null;
+        let markers = [];
+        let distanceLabels = [];
+        let areaLabel = null;
+        let polygonData = null;
+        let mm2Line = null;
+        let mm2Polygon = null;
+
+        function initMap() {
+            // Calculate center from the input coordinates
+            const input = document.getElementById('coordinates').value;
+            const coords = parseCoordinates(input);
+            let centerLat = 33.9870, centerLng = 71.3788;
+            
+            if (coords.length > 0) {
+                const sumLat = coords.reduce((sum, c) => sum + c.lat, 0);
+                const sumLng = coords.reduce((sum, c) => sum + c.lng, 0);
+                centerLat = sumLat / coords.length;
+                centerLng = sumLng / coords.length;
+            }
+            
+            map = new google.maps.Map(document.getElementById('map'), {
+                center: { lat: centerLat, lng: centerLng },
+                zoom: 17,
+                mapTypeId: 'satellite'
+            });
+        }
+
+        function parseDMS(dmsString, isLatitude) {
+            // Try to parse DMS format like "33 59 08.6" or "33° 59' 08.6"" or "33.59086" (packed)
+            dmsString = dmsString.trim();
+            
+            // Check if it's already in decimal format (has many decimal places)
+            const decimalValue = parseFloat(dmsString);
+            if (isNaN(decimalValue)) return null;
+            
+            // If the value looks like decimal degrees (not packed DMS), return as-is
+            // Packed DMS typically has pattern like 33.59086 (degrees.decimalminutes-seconds)
+            // Decimal degrees typically have more precision like 33.9864738
+            const absValue = Math.abs(decimalValue);
+            const degrees = Math.floor(absValue);
+            const decimalPart = absValue - degrees;
+            
+            // If decimal part suggests it's already in decimal degrees (> 0.6 means more than 60 minutes)
+            // or if it has many decimal places, treat as decimal
+            if (decimalPart > 0.6 || dmsString.includes('.') && dmsString.split('.')[1].length > 4) {
+                return decimalValue;
+            }
+            
+            // Parse as packed DMS: DD.MMSS
+            const minutes = Math.floor(decimalPart * 100);
+            const seconds = (decimalPart * 100 - minutes) * 100;
+            
+            let decimal = degrees + minutes / 60 + seconds / 3600;
+            
+            // Check if original value was negative
+            if (decimalValue < 0) {
+                decimal = -decimal;
+            }
+            
+            return decimal;
+        }
+
+        function formatDMS(value, isLatitude) {
+            // Format decimal degrees to DMS string
+            const absolute = Math.abs(value);
+            const degrees = Math.floor(absolute);
+            const minutesFloat = (absolute - degrees) * 60;
+            const minutes = Math.floor(minutesFloat);
+            const seconds = ((minutesFloat - minutes) * 60).toFixed(1);
+            
+            const direction = isLatitude 
+                ? (value >= 0 ? 'N' : 'S')
+                : (value >= 0 ? 'E' : 'W');
+            
+            return `${degrees}° ${minutes.toString().padStart(2, '0')}' ${seconds.padStart(4, '0')}" ${direction}`;
+        }
+
+        function parseCoordinates(input) {
+            const lines = input.trim().split('\n');
+            const coordinates = [];
+            
+            for (let line of lines) {
+                line = line.trim();
+                if (!line) continue;
+                
+                const parts = line.split(',').map(p => p.trim());
+                if (parts.length >= 2) {
+                    // Parse latitude and longitude (handles both DMS and decimal)
+                    const lat = parseDMS(parts[0], true);
+                    const lng = parseDMS(parts[1], false);
+                    
+                    if (lat !== null && lng !== null) {
+                        coordinates.push({ 
+                            lat: lat, 
+                            lng: lng,
+                            originalLat: parts[0],
+                            originalLng: parts[1]
+                        });
+                    }
+                }
+            }
+            
+            return coordinates;
+        }
+
+        function calculateDistance(point1, point2) {
+            const R = 6371000; // Earth's radius in meters
+            const lat1 = point1.lat * Math.PI / 180;
+            const lat2 = point2.lat * Math.PI / 180;
+            const deltaLat = (point2.lat - point1.lat) * Math.PI / 180;
+            const deltaLng = (point2.lng - point1.lng) * Math.PI / 180;
+            
+            const a = Math.sin(deltaLat/2) * Math.sin(deltaLat/2) +
+                      Math.cos(lat1) * Math.cos(lat2) *
+                      Math.sin(deltaLng/2) * Math.sin(deltaLng/2);
+            const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+            
+            return R * c;
+        }
+
+        function calculateBearing(point1, point2) {
+            const lat1 = point1.lat * Math.PI / 180;
+            const lat2 = point2.lat * Math.PI / 180;
+            const deltaLng = (point2.lng - point1.lng) * Math.PI / 180;
+            
+            const y = Math.sin(deltaLng) * Math.cos(lat2);
+            const x = Math.cos(lat1) * Math.sin(lat2) -
+                      Math.sin(lat1) * Math.cos(lat2) * Math.cos(deltaLng);
+            
+            const bearing = Math.atan2(y, x) * 180 / Math.PI;
+            return (bearing + 360) % 360;
+        }
+
+        function calculateDestinationPoint(startPoint, distanceMeters, bearing) {
+            const R = 6371000; // Earth's radius in meters
+            const lat1 = startPoint.lat * Math.PI / 180;
+            const lon1 = startPoint.lng * Math.PI / 180;
+            const bearingRad = bearing * Math.PI / 180;
+            
+            const lat2 = Math.asin(Math.sin(lat1) * Math.cos(distanceMeters / R) +
+                                   Math.cos(lat1) * Math.sin(distanceMeters / R) * Math.cos(bearingRad));
+            const lon2 = lon1 + Math.atan2(Math.sin(bearingRad) * Math.sin(distanceMeters / R) * Math.cos(lat1),
+                                           Math.cos(distanceMeters / R) - Math.sin(lat1) * Math.sin(lat2));
+            
+            return {
+                lat: lat2 * 180 / Math.PI,
+                lng: lon2 * 180 / Math.PI
+            };
+        }
+
+        function calculatePolygonArea(coordinates) {
+            if (coordinates.length < 3) return 0;
+            
+            const path = coordinates.map(coord => new google.maps.LatLng(coord.lat, coord.lng));
+            const area = google.maps.geometry.spherical.computeArea(path);
+            return area;
+        }
+
+        function calculateCentroid(coordinates) {
+            let lat = 0, lng = 0;
+            coordinates.forEach(coord => {
+                lat += coord.lat;
+                lng += coord.lng;
+            });
+            return {
+                lat: lat / coordinates.length,
+                lng: lng / coordinates.length
+            };
+        }
+
+        function drawPolygon() {
+            clearMap();
+            
+            const input = document.getElementById('coordinates').value;
+            const errorMsg = document.getElementById('errorMsg');
+            
+            if (!input.trim()) {
+                errorMsg.textContent = 'Please enter coordinates';
+                return;
+            }
+            
+            const coordinates = parseCoordinates(input);
+            
+            if (coordinates.length < 3) {
+                errorMsg.textContent = 'Please enter at least 3 valid coordinates';
+                return;
+            }
+            
+            errorMsg.textContent = '';
+            
+            // Close polygon if not already closed
+            const firstCoord = coordinates[0];
+            const lastCoord = coordinates[coordinates.length - 1];
+            if (firstCoord.lat !== lastCoord.lat || firstCoord.lng !== lastCoord.lng) {
+                coordinates.push({ ...firstCoord });
+            }
+            
+            // Draw main polygon (1-2-3-4)
+            polygon = new google.maps.Polygon({
+                paths: coordinates,
+                strokeColor: '#FF0000',
+                strokeOpacity: 1.0,
+                strokeWeight: 3,
+                fillColor: '#FF0000',
+                fillOpacity: 0.2
+            });
+            polygon.setMap(map);
+            
+            // Add markers
+            coordinates.forEach((coord, index) => {
+                if (index < coordinates.length - 1) { // Don't add marker for duplicate last point
+                    const marker = new google.maps.Marker({
+                        position: { lat: coord.lat, lng: coord.lng },
+                        map: map,
+                        label: {
+                            text: String(index + 1),
+                            color: 'white'
+                        },
+                        icon: {
+                            path: google.maps.SymbolPath.CIRCLE,
+                            scale: 12,
+                            fillColor: '#FF0000',
+                            fillOpacity: 1,
+                            strokeColor: 'white',
+                            strokeWeight: 2
+                        }
+                    });
+                    
+                    // Add info window with DMS coordinates
+                    const dmsLat = formatDMS(parseFloat(coord.originalLat), true);
+                    const dmsLng = formatDMS(parseFloat(coord.originalLng), false);
+                    const infoWindow = new google.maps.InfoWindow({
+                        content: `<div style="font-size: 12px; line-height: 1.5;">
+                            <strong>Point ${index + 1}</strong><br>
+                            <b>DMS:</b> ${dmsLat}<br>
+                            <b></b> ${dmsLng}<br>
+                            <b>Input:</b> ${coord.originalLat}, ${coord.originalLng}<br>
+                            <b>Decimal:</b> ${coord.lat.toFixed(6)}, ${coord.lng.toFixed(6)}
+                        </div>`
+                    });
+                    
+                    marker.addListener('click', () => {
+                        infoWindow.open(map, marker);
+                    });
+                    
+                    markers.push(marker);
+                }
+            });
+            
+            // Calculate distances
+            const distances = [];
+            let totalPerimeter = 0;
+            
+            for (let i = 0; i < coordinates.length - 1; i++) {
+                const distance = calculateDistance(coordinates[i], coordinates[i + 1]);
+                distances.push({
+                    from: i + 1,
+                    to: i + 2,
+                    distance: distance
+                });
+                totalPerimeter += distance;
+            }
+            
+            // Calculate area
+            const area = calculatePolygonArea(coordinates);
+            
+            // Calculate centroid for area label
+            const centroid = calculateCentroid(coordinates.slice(0, -1));
+            
+            // Convert to feet (1 meter = 3.28084 feet)
+            const areaSqFt = area * 10.7639; // square meters to square feet
+            
+            // No area label for large polygon (as requested)
+            
+            // Add distance labels
+            distances.forEach((dist, index) => {
+                const midLat = (coordinates[index].lat + coordinates[index + 1].lat) / 2;
+                const midLng = (coordinates[index].lng + coordinates[index + 1].lng) / 2;
+                const distFt = dist.distance * 3.28084;
+                
+                const distanceLabel = new google.maps.Marker({
+                    position: { lat: midLat, lng: midLng },
+                    map: map,
+                label: {
+                    text: `${distFt.toFixed(1)} ft`,
+                    color: '#000000',
+                    fontSize: '13px',
+                    fontWeight: 'bold'
+                },
+                    icon: {
+                        path: google.maps.SymbolPath.CIRCLE,
+                        scale: 0
+                    },
+                    zIndex: 999
+                });
+                distanceLabels.push(distanceLabel);
+            });
+            
+            // Add marker M - 400 ft from point 4 toward point 1
+            const point4 = coordinates[3]; // Index 3 is point 4 (0-indexed)
+            const point3 = coordinates[2]; // Index 2 is point 3
+            const point2 = coordinates[1]; // Index 1 is point 2
+            const point1 = coordinates[0]; // Index 0 is point 1
+            const bearing = calculateBearing(point4, point1);
+            const distanceMeters = 400 / 3.28084; // Convert feet to meters
+            const newPoint = calculateDestinationPoint(point4, distanceMeters, bearing);
+            
+            const extraMarker = new google.maps.Marker({
+                position: newPoint,
+                map: map,
+                label: {
+                    text: 'M',
+                    color: 'white'
+                },
+                icon: {
+                    path: google.maps.SymbolPath.CIRCLE,
+                    scale: 10,
+                    fillColor: '#FF0000',
+                    fillOpacity: 1,
+                    strokeColor: 'white',
+                    strokeWeight: 2
+                }
+            });
+            
+            // Info window for the extra marker
+            const extraInfoWindow = new google.maps.InfoWindow({
+                content: `<div style="font-size: 12px; line-height: 1.5;">
+                    <strong>Marker M from Point 4</strong><br>
+                    <b>Distance:</b> 400 ft toward Point 1<br>
+                    <b>Bearing:</b> ${bearing.toFixed(2)}°<br>
+                    <b>Coordinates:</b><br>
+                    Lat: ${newPoint.lat.toFixed(6)}<br>
+                    Lng: ${newPoint.lng.toFixed(6)}
+                </div>`
+            });
+            
+            extraMarker.addListener('click', () => {
+                extraInfoWindow.open(map, extraMarker);
+            });
+            
+            markers.push(extraMarker);
+            
+            // Add marker M2 - 433 ft from point 3 toward point 2
+            const bearing2 = calculateBearing(point3, point2);
+            const distanceMeters2 = 433 / 3.28084; // Convert feet to meters
+            const newPoint2 = calculateDestinationPoint(point3, distanceMeters2, bearing2);
+            
+            const extraMarker2 = new google.maps.Marker({
+                position: newPoint2,
+                map: map,
+                label: {
+                    text: 'M2',
+                    color: 'white'
+                },
+                icon: {
+                    path: google.maps.SymbolPath.CIRCLE,
+                    scale: 10,
+                    fillColor: '#FF0000',
+                    fillOpacity: 1,
+                    strokeColor: 'white',
+                    strokeWeight: 2
+                }
+            });
+            
+            // Info window for the second extra marker
+            const extraInfoWindow2 = new google.maps.InfoWindow({
+                content: `<div style="font-size: 12px; line-height: 1.5;">
+                    <strong>Marker M2 from Point 3</strong><br>
+                    <b>Distance:</b> 433 ft toward Point 2<br>
+                    <b>Bearing:</b> ${bearing2.toFixed(2)}°<br>
+                    <b>Coordinates:</b><br>
+                    Lat: ${newPoint2.lat.toFixed(6)}<br>
+                    Lng: ${newPoint2.lng.toFixed(6)}
+                </div>`
+            });
+            
+            extraMarker2.addListener('click', () => {
+                extraInfoWindow2.open(map, extraMarker2);
+            });
+            
+            markers.push(extraMarker2);
+            
+            // Add distance label for M to Point 4 (400 ft)
+            const mToP4MidLat = (newPoint.lat + point4.lat) / 2;
+            const mToP4MidLng = (newPoint.lng + point4.lng) / 2;
+            const mToP4Label = new google.maps.Marker({
+                position: { lat: mToP4MidLat, lng: mToP4MidLng },
+                map: map,
+                label: {
+                    text: `400 ft`,
+                    color: '#000000',
+                    fontSize: '13px',
+                    fontWeight: 'bold'
+                },
+                icon: {
+                    path: google.maps.SymbolPath.CIRCLE,
+                    scale: 0
+                },
+                zIndex: 999
+            });
+            distanceLabels.push(mToP4Label);
+            
+            // Add distance label for M2 to Point 3 (433 ft)
+            const m2ToP3MidLat = (newPoint2.lat + point3.lat) / 2;
+            const m2ToP3MidLng = (newPoint2.lng + point3.lng) / 2;
+            const m2ToP3Label = new google.maps.Marker({
+                position: { lat: m2ToP3MidLat, lng: m2ToP3MidLng },
+                map: map,
+                label: {
+                    text: `433 ft`,
+                    color: '#000000',
+                    fontSize: '13px',
+                    fontWeight: 'bold'
+                },
+                icon: {
+                    path: google.maps.SymbolPath.CIRCLE,
+                    scale: 0
+                },
+                zIndex: 999
+            });
+            distanceLabels.push(m2ToP3Label);
+            
+            // Polygon 2: Points 3, 4, M, M2 (no yellow line as requested)
+            
+            // Draw line between M and M2
+            const mm2Distance = calculateDistance(newPoint, newPoint2);
+            const mm2DistanceFt = mm2Distance * 3.28084;
+            
+            mm2Line = new google.maps.Polyline({
+                path: [newPoint, newPoint2],
+                geodesic: true,
+                strokeColor: '#0000FF',
+                strokeOpacity: 1.0,
+                strokeWeight: 3
+            });
+            mm2Line.setMap(map);
+            
+            // Add distance label for M-M2 line
+            const mm2MidLat = (newPoint.lat + newPoint2.lat) / 2;
+            const mm2MidLng = (newPoint.lng + newPoint2.lng) / 2;
+            
+            const mm2Label = new google.maps.Marker({
+                position: { lat: mm2MidLat, lng: mm2MidLng },
+                map: map,
+                label: {
+                    text: `${mm2DistanceFt.toFixed(1)} ft`,
+                    color: '#000000',
+                    fontSize: '13px',
+                    fontWeight: 'bold'
+                },
+                icon: {
+                    path: google.maps.SymbolPath.CIRCLE,
+                    scale: 0
+                },
+                zIndex: 999
+            });
+            distanceLabels.push(mm2Label);
+            
+            // Store M-M2 distance for display
+            polygonData.mm2Distance = mm2DistanceFt;
+            
+            // Calculate area of polygon M-M2-Point3-Point4
+            const mm2PolygonCoords = [
+                newPoint,      // M
+                newPoint2,     // M2
+                point3,        // Point 3
+                point4         // Point 4
+            ];
+            const mm2PolygonArea = calculatePolygonArea(mm2PolygonCoords);
+            const mm2PolygonAreaSqFt = mm2PolygonArea * 10.7639;
+            polygonData.mm2PolygonArea = mm2PolygonAreaSqFt;
+            
+            // Draw the M-M2-Point3-Point4 polygon
+            mm2Polygon = new google.maps.Polygon({
+                paths: mm2PolygonCoords,
+                strokeColor: '#00FF00',
+                strokeOpacity: 0.8,
+                strokeWeight: 2,
+                fillColor: '#00FF00',
+                fillOpacity: 0.15
+            });
+            mm2Polygon.setMap(map);
+            
+            // Add area label for M-M2 polygon (small polygon) - calculate proper centroid
+            const mm2PolyCentroid = calculateCentroid([newPoint, newPoint2, point3, point4]);
+            
+            const mm2AreaLabel = new google.maps.Marker({
+                position: mm2PolyCentroid,
+                map: map,
+                label: {
+                    text: `Barkat Mashrana\n6 jerab`,
+                    color: '#000000',
+                    fontSize: '11px',
+                    fontWeight: 'bold'
+                },
+                icon: {
+                    path: google.maps.SymbolPath.CIRCLE,
+                    scale: 0
+                },
+                zIndex: 2000
+            });
+            distanceLabels.push(mm2AreaLabel);
+            
+            // Fit bounds
+            const bounds = new google.maps.LatLngBounds();
+            coordinates.forEach(coord => bounds.extend(coord));
+            map.fitBounds(bounds);
+            
+            // Store data for PDF
+            polygonData = {
+                coordinates: coordinates.slice(0, -1),
+                distances: distances,
+                area: area,
+                perimeter: totalPerimeter,
+                mm2Distance: mm2DistanceFt,
+                mm2PolygonArea: mm2PolygonAreaSqFt
+            };
+            
+            // Display results
+            displayResults();
+        }
+
+        function displayResults() {
+            document.getElementById('results').style.display = 'block';
+            
+            // Convert to feet (1 meter = 3.28084 feet, 1 sq meter = 10.7639 sq feet)
+            const areaSqFt = polygonData.area * 10.7639;
+            const perimeterFt = polygonData.perimeter * 3.28084;
+            
+            // Area and perimeter
+            document.getElementById('totalArea').textContent = 
+                `${areaSqFt.toFixed(2)} sq ft (${(areaSqFt / 43560).toFixed(4)} acres)`;
+            document.getElementById('perimeter').textContent = 
+                `${perimeterFt.toFixed(2)} ft (${(perimeterFt / 5280).toFixed(4)} miles)`;
+            document.getElementById('pointCount').textContent = polygonData.coordinates.length;
+            
+            // M-M2 Polygon Area
+            if (polygonData.mm2PolygonArea) {
+                const mm2AreaDiv = document.createElement('div');
+                mm2AreaDiv.className = 'info-row';
+                mm2AreaDiv.style.background = '#d4edda';
+                mm2AreaDiv.style.marginTop = '10px';
+                mm2AreaDiv.style.padding = '8px';
+                mm2AreaDiv.style.borderRadius = '4px';
+                mm2AreaDiv.innerHTML = `
+                    <span class="info-label">M-M2-P3-P4 Area:</span>
+                    <span class="info-value">${polygonData.mm2PolygonArea.toFixed(2)} sq ft (${(polygonData.mm2PolygonArea / 43560).toFixed(4)} acres)</span>
+                `;
+                document.querySelector('.info-box').appendChild(mm2AreaDiv);
+            }
+            
+            // Distances
+            let distancesHtml = polygonData.distances.map((dist, index) => {
+                const distFt = dist.distance * 3.28084;
+                return `
+                <div class="distance-item">
+                    <strong>Side ${dist.from} → ${dist.to}:</strong> ${distFt.toFixed(2)} ft
+                </div>
+            `}).join('');
+            
+            // Add M-M2 distance
+            if (polygonData.mm2Distance) {
+                distancesHtml += `
+                <div class="distance-item" style="background: #fff3cd; border-left-color: #ffc107;">
+                    <strong>M → M2:</strong> ${polygonData.mm2Distance.toFixed(2)} ft
+                </div>
+            `;
+            }
+            
+            document.getElementById('distancesList').innerHTML = distancesHtml;
+            
+            // Coordinates in DMS (showing original format)
+            const coordinatesHtml = polygonData.coordinates.map((coord, index) => `
+                <div class="coordinate-item">
+                    <strong>Point ${index + 1}:</strong><br>
+                    Lat: ${formatDMS(parseFloat(coord.originalLat), true)}<br>
+                    Lng: ${formatDMS(parseFloat(coord.originalLng), false)}
+                </div>
+            `).join('');
+            document.getElementById('coordinatesList').innerHTML = coordinatesHtml;
+        }
+
+        function clearMap() {
+            if (polygon) {
+                polygon.setMap(null);
+                polygon = null;
+            }
+            
+            markers.forEach(marker => marker.setMap(null));
+            markers = [];
+            
+            distanceLabels.forEach(label => label.setMap(null));
+            distanceLabels = [];
+            
+            if (areaLabel) {
+                areaLabel.setMap(null);
+                areaLabel = null;
+            }
+            
+            if (mm2Line) {
+                mm2Line.setMap(null);
+                mm2Line = null;
+            }
+            
+            if (mm2Polygon) {
+                mm2Polygon.setMap(null);
+                mm2Polygon = null;
+            }
+            
+            // Clear extra lines (including yellow line)
+            if (window.extraLines) {
+                window.extraLines.forEach(line => line.setMap(null));
+                window.extraLines = [];
+            }
+            
+            // Remove M-M2 area div if exists
+            const mm2AreaDiv = document.querySelector('.info-box .info-row:last-child');
+            if (mm2AreaDiv && mm2AreaDiv.innerHTML.includes('M-M2-P3-P4')) {
+                mm2AreaDiv.remove();
+            }
+            
+            document.getElementById('results').style.display = 'none';
+            polygonData = null;
+        }
+
+        function downloadPDF() {
+            if (!polygonData) {
+                alert('Please draw a polygon first');
+                return;
+            }
+            
+            const { jsPDF } = window.jspdf;
+            const doc = new jsPDF();
+            
+            // Title
+            doc.setFontSize(20);
+            doc.text('Polygon Survey Report', 105, 20, { align: 'center' });
+            
+            // Date
+            doc.setFontSize(12);
+            doc.text(`Generated: ${new Date().toLocaleString()}`, 105, 30, { align: 'center' });
+            
+            // Convert to feet for PDF
+            const areaSqFt = polygonData.area * 10.7639;
+            const perimeterFt = polygonData.perimeter * 3.28084;
+            
+            // Summary
+            doc.setFontSize(14);
+            doc.text('Summary', 20, 45);
+            doc.setFontSize(12);
+            doc.text(`Total Area: ${areaSqFt.toFixed(2)} sq ft (${(areaSqFt / 43560).toFixed(4)} acres)`, 20, 55);
+            doc.text(`Perimeter: ${perimeterFt.toFixed(2)} ft (${(perimeterFt / 5280).toFixed(4)} miles)`, 20, 62);
+            doc.text(`Number of Points: ${polygonData.coordinates.length}`, 20, 69);
+            
+            // M-M2 Polygon Area
+            if (polygonData.mm2PolygonArea) {
+                doc.text(`M-M2-P3-P4 Area: ${polygonData.mm2PolygonArea.toFixed(2)} sq ft (${(polygonData.mm2PolygonArea / 43560).toFixed(4)} acres)`, 20, 76);
+            }
+            
+            // Side Distances
+            let sideDistY = polygonData.mm2PolygonArea ? 92 : 85;
+            doc.setFontSize(14);
+            doc.text('Side Distances', 20, sideDistY);
+            doc.setFontSize(10);
+            
+            let y = sideDistY + 10;
+            polygonData.distances.forEach((dist, index) => {
+                if (y > 280) {
+                    doc.addPage();
+                    y = 20;
+                }
+                const distFt = dist.distance * 3.28084;
+                doc.text(`Side ${dist.from} → ${dist.to}: ${distFt.toFixed(2)} ft`, 20, y);
+                y += 7;
+            });
+            
+            // Add M-M2 distance to PDF
+            if (polygonData.mm2Distance) {
+                if (y > 280) {
+                    doc.addPage();
+                    y = 20;
+                }
+                doc.text(`M → M2: ${polygonData.mm2Distance.toFixed(2)} ft`, 20, y);
+                y += 7;
+            }
+            
+            // Coordinates
+            if (y > 250) {
+                doc.addPage();
+                y = 20;
+            } else {
+                y += 10;
+            }
+            
+            doc.setFontSize(14);
+            doc.text('Coordinates (DMS Format)', 20, y);
+            y += 10;
+            doc.setFontSize(9);
+            
+            polygonData.coordinates.forEach((coord, index) => {
+                if (y > 280) {
+                    doc.addPage();
+                    y = 20;
+                }
+                
+                const dmsLat = formatDMS(parseFloat(coord.originalLat), true);
+                const dmsLng = formatDMS(parseFloat(coord.originalLng), false);
+                const originalLat = coord.originalLat;
+                const originalLng = coord.originalLng;
+                
+                doc.text(`Point ${index + 1}:`, 20, y);
+                y += 5;
+                doc.text(`  Input: ${originalLat}, ${originalLng}`, 20, y);
+                y += 5;
+                doc.text(`  DMS: ${dmsLat}, ${dmsLng}`, 20, y);
+                y += 5;
+                doc.text(`  Decimal: ${coord.lat.toFixed(6)}, ${coord.lng.toFixed(6)}`, 20, y);
+                y += 8;
+            });
+            
+            // Save
+            doc.save('polygon-survey-report.pdf');
+        }
+
+        // Initialize map on load
+        window.onload = initMap;
+    </script>
+</body>
+</html>
